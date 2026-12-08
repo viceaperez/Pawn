@@ -4903,22 +4903,31 @@ end
 
 -- If this is an item level upgrade versus any of your items, returns the ilvl difference, or otherwise nil.
 function PawnIsItemAnItemLevelUpgrade(Item)
-	if not Item or not Item.Level or not PawnOptions.ItemLevels then return end
+	if not Item or not Item.Level then return end
 	if not Item.CanEquip then return end
+	-- With upgrade tracking on, compare against the best items recorded for each slot.  With it off, compare against the
+	-- items currently equipped, like score-based upgrades do, so an item that was taken off doesn't keep blocking upgrades.
+	if PawnOptions.UpgradeTracking and not PawnOptions.ItemLevels then return end
 
 	local Slot1, Slot2 = PawnGetSlotsForItemType(Item.InvType)
+	local Known1, Known2
+	if PawnOptions.UpgradeTracking then
+		Known1, Known2 = Slot1 and PawnOptions.ItemLevels[Slot1], Slot2 and PawnOptions.ItemLevels[Slot2]
+	else
+		Known1, Known2 = Slot1 and PawnGetItemDataForInventorySlot(Slot1), Slot2 and PawnGetItemDataForInventorySlot(Slot2)
+	end
 
-	if (Slot1 and PawnOptions.ItemLevels[Slot1] and Item.Link == PawnOptions.ItemLevels[Slot1].Link) or (Slot2 and PawnOptions.ItemLevels[Slot2] and Item.Link == PawnOptions.ItemLevels[Slot2].Link) then
+	if (Known1 and Item.Link == Known1.Link) or (Known2 and Item.Link == Known2.Link) then
 		-- If the item is already one of your best, it can't be an upgrade.
 		return
 	end
 
 	local Difference
-	if Slot1 and PawnOptions.ItemLevels[Slot1] and Item.Level > PawnOptions.ItemLevels[Slot1].Level then
-		Difference = Item.Level - PawnOptions.ItemLevels[Slot1].Level
+	if Known1 and Known1.Level and Item.Level > Known1.Level then
+		Difference = Item.Level - Known1.Level
 	end
-	if Slot2 and PawnOptions.ItemLevels[Slot2] and Item.Level > PawnOptions.ItemLevels[Slot2].Level + (Difference or 0) then
-		Difference = Item.Level - PawnOptions.ItemLevels[Slot2].Level
+	if Known2 and Known2.Level and Item.Level > Known2.Level + (Difference or 0) then
+		Difference = Item.Level - Known2.Level
 	end
 	return Difference
 end
