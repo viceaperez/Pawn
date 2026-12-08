@@ -3493,6 +3493,26 @@ function PawnGetSlotsForItemType(ItemEquipLoc)
 	return PawnItemEquipLocToSlot1[ItemEquipLoc], PawnItemEquipLocToSlot2[ItemEquipLoc]
 end
 
+-- The item level tracker only uses the off-hand slot for a one-handed weapon if the player can dual-wield.
+local function PawnPlayerCanDualWield()
+	return (not CanDualWield) or CanDualWield()
+end
+
+-- Like PawnGetSlotsForItemType, but a one-handed weapon only gets the off-hand slot if the player can dual-wield.
+local function PawnGetItemLevelSlotsForItemType(ItemEquipLoc)
+	local Slot1, Slot2 = PawnGetSlotsForItemType(ItemEquipLoc)
+	if Slot2 == INVSLOT_OFFHAND and ItemEquipLoc == "INVTYPE_WEAPON" and not PawnPlayerCanDualWield() then Slot2 = nil end
+	return Slot1, Slot2
+end
+
+-- Returns the best item recorded for a slot, ignoring a one-handed weapon recorded in the off-hand slot if the player can't dual-wield.
+local function PawnGetKnownItemLevelEntry(Slot)
+	if not Slot or not PawnOptions.ItemLevels then return nil end
+	local Entry = PawnOptions.ItemLevels[Slot]
+	if Entry and Slot == INVSLOT_OFFHAND and Entry.AlsoFitsIn == INVSLOT_MAINHAND and not PawnPlayerCanDualWield() then return nil end
+	return Entry
+end
+
 -- Given a particular item level and a list of gem tables, return the appropriate gem quality level for an item of the given level.
 -- If ItemLevel is nil, then the highest gem quality is assumed.
 -- Will return nil when there are no known gems of that type at all.
@@ -4821,7 +4841,7 @@ function PawnAddItemToLevelTracker(Item)
 		return
 	end
 
-	local Slot1, Slot2 = PawnGetSlotsForItemType(Item.InvType)
+	local Slot1, Slot2 = PawnGetItemLevelSlotsForItemType(Item.InvType)
 	if not Slot1 then return end
 	if not Item.Level then return end
 
@@ -4830,9 +4850,9 @@ function PawnAddItemToLevelTracker(Item)
 	end
 
 	-- First, check to see if we already know about this item.
-	local Known1 = PawnOptions.ItemLevels[Slot1]
+	local Known1 = PawnGetKnownItemLevelEntry(Slot1)
 	if Known1 and Item.Link == Known1.Link then return end
-	local Known2 = PawnOptions.ItemLevels[Slot2]
+	local Known2 = PawnGetKnownItemLevelEntry(Slot2)
 	if Known2 and Item.Link == Known2.Link then return end
 
 	-- Okay, it's an equippable item that we aren't tracking, so check it.
@@ -4844,6 +4864,7 @@ function PawnAddItemToLevelTracker(Item)
 		-- This item is better than their current best in the primary slot.
 		-- Before overwriting it, let's see if that item needs to be bumped down to another slot.
 		local BumpSlot = Known1.AlsoFitsIn
+		if BumpSlot == INVSLOT_OFFHAND and not PawnPlayerCanDualWield() then BumpSlot = nil end
 		if BumpSlot and (PawnOptions.ItemLevels[BumpSlot] == nil or Known1.Level > PawnOptions.ItemLevels[BumpSlot].Level) then
 			-- Yes, bump the existing item in the primary slot down to the other slot it fits in.
 			if PawnCommon.ShowSlotDebugInfo then
@@ -4906,19 +4927,27 @@ function PawnIsItemAnItemLevelUpgrade(Item)
 	if not Item or not Item.Level or not PawnOptions.ItemLevels then return end
 	if not Item.CanEquip then return end
 
-	local Slot1, Slot2 = PawnGetSlotsForItemType(Item.InvType)
+	local Slot1, Slot2 = PawnGetItemLevelSlotsForItemType(Item.InvType)
+	-- Like score-based upgrades, don't compare off-hand items while a two-handed weapon is equipped.  (Only when the off-hand slot
+	-- is empty, since Titan's Grip warriors can use both.)
+	local MainHandLink = GetInventoryItemLink("player", INVSLOT_MAINHAND)
+	if MainHandLink and not GetInventoryItemLink("player", INVSLOT_OFFHAND) and select(4, C_Item.GetItemInfoInstant(MainHandLink)) == "INVTYPE_2HWEAPON" then
+		if Slot1 == INVSLOT_OFFHAND then return end
+		if Slot2 == INVSLOT_OFFHAND then Slot2 = nil end
+	end
+	local Known1, Known2 = PawnGetKnownItemLevelEntry(Slot1), PawnGetKnownItemLevelEntry(Slot2)
 
-	if (Slot1 and PawnOptions.ItemLevels[Slot1] and Item.Link == PawnOptions.ItemLevels[Slot1].Link) or (Slot2 and PawnOptions.ItemLevels[Slot2] and Item.Link == PawnOptions.ItemLevels[Slot2].Link) then
+	if (Known1 and Item.Link == Known1.Link) or (Known2 and Item.Link == Known2.Link) then
 		-- If the item is already one of your best, it can't be an upgrade.
 		return
 	end
 
 	local Difference
-	if Slot1 and PawnOptions.ItemLevels[Slot1] and Item.Level > PawnOptions.ItemLevels[Slot1].Level then
-		Difference = Item.Level - PawnOptions.ItemLevels[Slot1].Level
+	if Known1 and Item.Level > Known1.Level then
+		Difference = Item.Level - Known1.Level
 	end
-	if Slot2 and PawnOptions.ItemLevels[Slot2] and Item.Level > PawnOptions.ItemLevels[Slot2].Level + (Difference or 0) then
-		Difference = Item.Level - PawnOptions.ItemLevels[Slot2].Level
+	if Known2 and Item.Level > Known2.Level + (Difference or 0) then
+		Difference = Item.Level - Known2.Level
 	end
 	return Difference
 end
